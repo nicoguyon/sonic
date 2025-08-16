@@ -1,0 +1,786 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>OpenAI Dash — Sonic-like</title>
+<style>
+  :root{
+    --bg:#0b0f10;
+    --bg2:#0d1315;
+    --grid:#0f2b25;
+    --fg:#e6fff7;
+    --accent:#10a37f;
+    --accent2:#1ac8a6;
+    --accent3:#0d8d6d;
+    --ring:#a8ffe6;
+    --danger:#f44336;
+    --booster:#14b8a6;
+    --spring:#22c55e;
+    --ui:#0e1b18cc;
+  }
+  html, body {
+    margin: 0; padding: 0; height: 100%; background: var(--bg);
+    color: var(--fg); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+    overflow: hidden;
+  }
+  #game { display:block; width:100vw; height:100vh; background: radial-gradient(1200px 800px at 30% 20%, #11201c, var(--bg)); }
+  #overlay {
+    position: fixed; left: 0; right: 0; top: 0; padding: 10px 12px; pointer-events: none;
+    display:flex; gap:8px; align-items:center; justify-content:space-between; font-weight:600;
+    text-shadow: 0 1px 0 #000;
+  }
+  .pill {
+    background: var(--ui); border: 1px solid #0f3b33; border-radius: 14px; padding: 6px 10px;
+    backdrop-filter: blur(6px);
+  }
+  #help {
+    position: fixed; left: 12px; bottom: 12px; pointer-events:auto;
+    background: var(--ui); border:1px solid #183e36; border-radius: 10px; padding: 10px 12px; max-width: 520px;
+  }
+  #help h3{ margin:0 0 6px 0; font-size:14px; color: var(--accent2); }
+  #help p{ margin:4px 0; font-size:12px; line-height:1.4; opacity:.9 }
+  #cta{ color: var(--ring); font-weight:700 }
+  #state {
+    position: fixed; inset: 0; display:flex; align-items:center; justify-content:center; flex-direction:column;
+    pointer-events:none; text-align:center;
+  }
+  #state h1{ font-size:48px; margin:0 0 6px 0; letter-spacing:.5px; color:var(--accent2); text-shadow:0 4px 20px rgba(16,163,127,.35)}
+  #state p{ margin:0; opacity:.9 }
+  #state .btns{ margin-top:16px; display:flex; gap:10px }
+  .btn{
+    pointer-events:auto; cursor:pointer; padding:10px 12px; border-radius:10px; font-weight:700;
+    background: linear-gradient(180deg, var(--accent2), var(--accent3));
+    color:#00150f; border:none;
+    box-shadow: 0 6px 18px rgba(16,163,127,.35), inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .btn.alt{ background: linear-gradient(180deg, #253c36, #1b2c27); color: var(--fg); border:1px solid #2a4f46 }
+  /* Touch controls */
+  #touch {
+    position: fixed; left:0; right:0; bottom:0; height: 40vh; pointer-events:none;
+  }
+  .tc {
+    position:absolute; width:90px; height:90px; border-radius:50%; border:1px solid #18473f; pointer-events:auto;
+    display:flex; align-items:center; justify-content:center; user-select:none;
+    background: #0e1b18cc; backdrop-filter: blur(4px);
+  }
+  .tc:active { transform: scale(0.96); }
+  .tc span{ font-weight:800; opacity:.85; }
+  #left { left:20px; bottom:20px }
+  #right { left:120px; bottom:20px }
+  #jump { right:20px; bottom:20px }
+  #dash { right:120px; bottom:20px }
+  @media (min-width: 1000px) {
+    #touch { display:none }
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="overlay">
+  <div class="pill">Anneau(x): <span id="rings">0</span></div>
+  <div class="pill">Vitesse: <span id="speed">0</span> px/s</div>
+  <div class="pill">Temps: <span id="time">0.0</span>s</div>
+</div>
+
+<div id="help">
+  <h3>OpenAI Dash — contrôles</h3>
+  <p><b>Aller</b> : ← / → ou A / D — <b>Sauter</b> : Espace / Z / W — <b>Dash</b> : X / Shift — <b>Pause</b> : P — <b>Recommencer</b> : R</p>
+  <p>Objectif : file comme le vent, attrape les anneaux, évite les pics, utilise les ressorts et les boosters jusqu’au portail final.</p>
+  <p id="cta">Astuce : maintiens → pour l’accélération, enchaîne <i>Ressort</i> + <i>Dash</i> pour des vols planés.</p>
+</div>
+
+<div id="state">
+  <h1 id="title">OpenAI Dash</h1>
+  <p id="subtitle">Un runner nerveux inspiré de Sonic, aux couleurs OpenAI.</p>
+  <div class="btns">
+    <button id="playBtn" class="btn">Jouer</button>
+    <button id="howBtn" class="btn alt">Commandes</button>
+  </div>
+</div>
+
+<!-- Touch controls -->
+<div id="touch">
+  <div class="tc" id="left"><span>←</span></div>
+  <div class="tc" id="right"><span>→</span></div>
+  <div class="tc" id="jump"><span>⤊</span></div>
+  <div class="tc" id="dash"><span>⚡</span></div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const hudRings = document.getElementById('rings');
+  const hudSpeed = document.getElementById('speed');
+  const hudTime = document.getElementById('time');
+  const overlayState = document.getElementById('state');
+  const playBtn = document.getElementById('playBtn');
+  const howBtn = document.getElementById('howBtn');
+  const titleEl = document.getElementById('title');
+  const subtitleEl = document.getElementById('subtitle');
+
+  // Responsive canvas
+  function resize(){
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Utils
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rand = (a,b) => a + Math.random()*(b-a);
+  const sign = (n) => n<0?-1:1;
+
+  // Input
+  const keys = Object.create(null);
+  const keyMap = { 'arrowleft':'left', 'a':'left', 'arrowright':'right', 'd':'right', ' ':'jump', 'w':'jump', 'z':'jump', 'arrowup':'jump', 'x':'dash', 'shift':'dash', 'p':'pause', 'r':'reset' };
+  window.addEventListener('keydown', e => {
+    const k = keyMap[e.key.toLowerCase()];
+    if(k){ keys[k] = true; if([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e => {
+    const k = keyMap[e.key.toLowerCase()];
+    if(k){ keys[k] = false; }
+  });
+
+  // Touch controls
+  const touch = {
+    left:false, right:false, jump:false, dash:false
+  };
+  function bindTouch(id, prop){
+    const el = document.getElementById(id);
+    const set = (v)=>{ touch[prop]=v; el.style.borderColor = v ? 'var(--accent2)' : '#18473f'; };
+    const start = (e)=>{ e.preventDefault(); set(true); };
+    const end = (e)=>{ e.preventDefault(); set(false); };
+    el.addEventListener('pointerdown', start);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointerleave', end);
+    el.addEventListener('pointercancel', end);
+  }
+  bindTouch('left','left'); bindTouch('right','right'); bindTouch('jump','jump'); bindTouch('dash','dash');
+
+  // Game state
+  const GS = { MENU:0, PLAY:1, PAUSE:2, WIN:3, DEAD:4 };
+  let state = GS.MENU;
+
+  // World / physics params (tuned for "Sonic-y" feel)
+  const G = 2000;                 // gravity px/s²
+  const MAX_SPEED = 900;          // horizontal cap
+  const ACCEL = 3800;             // ground acceleration
+  const AIR_ACCEL = 2400;         // air acceleration
+  const FRICTION = 2200;          // ground friction
+  const JUMP_V = 820;             // jump impulse
+  const COYOTE = 0.08;            // coyote time seconds
+  const JUMP_BUFFER = 0.10;       // jump buffer seconds
+  const BOOST_V = 1050;           // dash / booster target speed
+  const RADIUS = 18;              // player collision radius
+  const INV_TIME = 1.2;           // invincibility after hit
+
+  // Camera
+  const cam = { x:0, y:0, shakeT:0, shakeMag:0 };
+
+  // Entities
+  const solids = []; // {x,y,w,h,type}
+  const rings = [];  // {x,y,vx,vy,free:boolean,dead:boolean,age:number}
+  const fx = [];     // particles
+  let goal = {x:9500, y:260, w:60, h:140};
+
+  // Player
+  const player = {
+    x: 100, y: 300, vx: 0, vy: 0,
+    onGround: false, coyote: 0, jumpBuf: 0,
+    facing: 1, rings: 0, invT: 0,
+    dead:false, time:0, best:false, lastSafeX:100, lastSafeY:300
+  };
+
+  function resetLevel(){
+    solids.length = 0; rings.length = 0; fx.length = 0;
+    player.x = 100; player.y = 260; player.vx = 0; player.vy = 0; player.onGround=false;
+    player.coyote=0; player.jumpBuf=0; player.rings=0; player.invT=0; player.time=0; player.dead=false;
+    cam.x = 0; cam.y = 0; cam.shakeT=0; cam.shakeMag=0;
+
+    buildLevel();
+    state = GS.PLAY;
+    overlayState.style.display = 'none';
+  }
+
+  function buildLevel(){
+    // Baseline ground
+    const groundY = 420;
+    solids.push({x:-1000, y:groundY, w:13000, h:200, type:'ground'});
+
+    // Rolling platforms & variations
+    let x = 300;
+    for(let i=0;i<22;i++){
+      const w = rand(200, 420);
+      const y = groundY - rand(120, 260) + Math.sin(i*0.6)*40;
+      solids.push({x, y, w, h:18, type:'plat'});
+      // spikes here and there
+      if(Math.random() < 0.55){
+        const sx = x + rand(30, w-60);
+        solids.push({x:sx, y:y-18, w:30, h:18, type:'spike'});
+      }
+      // a spring sometimes
+      if(Math.random() < 0.35){
+        const spx = x + w/2 - 16;
+        solids.push({x:spx, y:y-22, w:32, h:22, type:'spring'});
+      }
+      // booster lanes on the ground occasionally
+      if(i%4===0){
+        solids.push({x:x-100, y:groundY-20, w:120, h:20, type:'booster'});
+      }
+      // Rings arc
+      const rx0 = x + 20;
+      for(let r=0;r<6;r++){
+        rings.push({x: rx0 + r*30, y: y - 60 - Math.sin(r*0.6)*26, vx:0, vy:0, free:false, dead:false, age:0});
+      }
+      x += w + rand(120, 210);
+    }
+
+    // A few tall towers leading to high pads
+    for(let i=0;i<4;i++){
+      const tx = 2500 + i*600;
+      const th = 120 + i*30;
+      solids.push({x:tx, y:groundY-th, w:40, h:th, type:'tower'});
+      solids.push({x:tx-20, y:groundY-th-16, w:120, h:16, type:'plat'});
+      for(let r=0;r<5;r++){
+        rings.push({x: tx+10 + r*22, y: groundY-th-40 - Math.sin(r*.7)*10, vx:0, vy:0, free:false, dead:false, age:0});
+      }
+    }
+
+    // Speedway with boosters
+    for(let i=0;i<6;i++){
+      solids.push({x: 5200 + i*180, y:groundY-24, w:120, h:24, type:'booster'});
+    }
+    for(let r=0;r<10;r++){
+      rings.push({x: 5200 + r*55, y: groundY-80 - Math.cos(r*.6)*18, vx:0, vy:0, free:false, dead:false, age:0});
+    }
+
+    // Vertical spring garden
+    for(let i=0;i<6;i++){
+      const sx = 6500 + i*160;
+      solids.push({x:sx, y:groundY-30, w:30, h:30, type:'spring'});
+      rings.push({x:sx+8, y:groundY-90, vx:0, vy:0, free:false, dead:false, age:0});
+    }
+
+    // Pre-goal challenges
+    for(let i=0;i<8;i++){
+      const px = 7600 + i*160;
+      const py = groundY - 160 - Math.sin(i*0.7)*60;
+      solids.push({x:px, y:py, w:120, h:18, type:'plat'});
+      if(i%2===0) solids.push({x:px+40, y:py-18, w:30, h:18, type:'spike'});
+      rings.push({x:px+60, y:py-60, vx:0, vy:0, free:false, dead:false, age:0});
+    }
+
+    // Goal portal
+    goal = {x: 9150, y: groundY-160, w: 64, h: 160};
+    for(let r=0;r<12;r++){
+      rings.push({x: goal.x - 300 + r*50, y: goal.y - 40 - Math.sin(r*.6)*30, vx:0, vy:0, free:false, dead:false, age:0});
+    }
+  }
+
+  // Collision helpers
+  function circleRectCollision(cx, cy, r, rect){
+    const nx = clamp(cx, rect.x, rect.x + rect.w);
+    const ny = clamp(cy, rect.y, rect.y + rect.h);
+    const dx = cx - nx;
+    const dy = cy - ny;
+    const d2 = dx*dx + dy*dy;
+    if(d2 <= r*r){
+      const dist = Math.sqrt(Math.max(d2, 1e-6));
+      return { hit:true, nx: dx/dist, ny: dy/dist, pen: r - dist, closestX: nx, closestY: ny };
+    }
+    return { hit:false };
+  }
+
+  // Particles
+  function spawnFX(x,y, count, speed, life, size, color){
+    for(let i=0;i<count;i++){
+      fx.push({
+        x, y, vx: Math.cos(i/count*2*Math.PI)*rand(speed*0.3, speed), vy: Math.sin(i/count*2*Math.PI)*rand(speed*0.3, speed),
+        life: rand(life*0.6, life*1.2), age:0, size: rand(size*0.6, size*1.4), color
+      });
+    }
+  }
+
+  // Ring scatter on hit
+  function burstRings(px, py, n){
+    const c = Math.min(n, 24);
+    for(let i=0;i<c;i++){
+      const a = i/c * Math.PI*2;
+      const sp = rand(220, 420);
+      rings.push({x:px, y:py, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - 100, free:true, dead:false, age:0});
+    }
+  }
+
+  // Update + render loop
+  let last = performance.now(), acc = 0, STEP = 1/60;
+  function loop(now){
+    const dt = Math.min(0.032, (now - last)/1000); // clamp
+    last = now;
+    acc += dt;
+    while(acc >= STEP){
+      update(STEP);
+      acc -= STEP;
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  function start(){ requestAnimationFrame(loop); }
+  start();
+
+  // Update
+  function update(dt){
+    if(state === GS.MENU || state === GS.WIN || state === GS.DEAD){
+      return;
+    }
+    // Pause / reset
+    if((keys.pause) && state === GS.PLAY){ state = GS.PAUSE; overlayState.style.display='flex'; titleEl.textContent = 'Pause'; subtitleEl.textContent='Reprends ton souffle.'; }
+    if((keys.reset)){ resetLevel(); }
+
+    if(state === GS.PAUSE){
+      return;
+    }
+
+    // Input composite
+    const left = keys.left || touch.left;
+    const right = keys.right || touch.right;
+    const wantJump = (keys.jump || touch.jump);
+    const wantDash = (keys.dash || touch.dash);
+
+    // Timers
+    player.time += dt;
+    if(player.coyote > 0) player.coyote -= dt;
+    if(player.jumpBuf > 0) player.jumpBuf -= dt;
+    if(player.invT > 0) player.invT -= dt;
+    if(cam.shakeT > 0) cam.shakeT -= dt;
+
+    // Buffer jump
+    if(wantJump){ player.jumpBuf = JUMP_BUFFER; }
+
+    // Horizontal accel
+    const targetAccel = player.onGround ? ACCEL : AIR_ACCEL;
+    if(left) player.vx -= targetAccel * dt;
+    if(right) player.vx += targetAccel * dt;
+
+    // Friction
+    if(player.onGround && !left && !right){
+      const f = Math.min(Math.abs(player.vx), FRICTION * dt) * sign(player.vx);
+      player.vx -= f;
+    }
+
+    // Clamp max speed
+    player.vx = clamp(player.vx, -MAX_SPEED, MAX_SPEED);
+
+    // Dash / booster
+    if(wantDash && player.onGround){
+      player.vx = Math.max(player.vx, BOOST_V * sign((right?1:(left?-1:player.facing))));
+      spawnFX(player.x, player.y, 18, 340, .5, 3, 'rgba(26,200,166,0.9)');
+      cam.shakeT = 0.15; cam.shakeMag = 6;
+    }
+
+    // Apply gravity
+    player.vy += G * dt;
+
+    // Jump use with coyote and buffer
+    if(player.jumpBuf > 0 && (player.onGround || player.coyote > 0)){
+      player.vy = -JUMP_V;
+      player.onGround = false;
+      player.coyote = 0;
+      player.jumpBuf = 0;
+      spawnFX(player.x, player.y+RADIUS, 12, 260, .35, 2.5, 'rgba(16,163,127,0.7)');
+    }
+
+    // Integrate
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+    player.facing = player.vx >= 0 ? 1 : -1;
+
+    // World bounds clamp (bottom death)
+    if(player.y > 2000){
+      killPlayer();
+      return;
+    }
+
+    // Collisions with solids
+    let onG = false;
+    for(const s of solids){
+      const hit = circleRectCollision(player.x, player.y, RADIUS, s);
+      if(!hit.hit) continue;
+
+      // Special surfaces first
+      if(s.type === 'spring' && hit.ny > 0.5){
+        player.vy = -Math.max(JUMP_V*1.25, Math.abs(player.vy)*0.6 + JUMP_V);
+        player.onGround = false; onG=false;
+        spawnFX(s.x+s.w/2, s.y, 20, 340, .6, 3, 'rgba(34,197,94,0.9)');
+      }
+      if(s.type === 'booster' && Math.abs(hit.nx) > 0.5){
+        player.vx = Math.max(Math.abs(player.vx), BOOST_V) * (hit.nx>0?-1:1);
+        cam.shakeT = 0.12; cam.shakeMag = 4;
+        spawnFX(player.x, player.y, 12, 320, .5, 2.5, 'rgba(20,184,166,0.9)');
+      }
+
+      // Resolve penetration
+      player.x += hit.nx * hit.pen;
+      player.y += hit.ny * hit.pen;
+
+      // Ground check (normal pointing upward from surface to player => ny < -0.5 means we are above)
+      if(hit.ny < -0.5){
+        onG = true;
+        player.vy = Math.min(player.vy, 0);
+        player.coyote = COYOTE;
+        player.lastSafeX = player.x; player.lastSafeY = player.y;
+      } else if(hit.ny > 0.5){
+        // hit head
+        player.vy = Math.max(player.vy, 0);
+      } else {
+        // side bump
+        player.vx = 0.75 * player.vx; // slight stickiness relief
+      }
+
+      // Hazard
+      if(s.type === 'spike' && player.invT <= 0){
+        if(player.rings > 0){
+          burstRings(player.x, player.y-10, player.rings);
+          player.rings = 0;
+          player.invT = INV_TIME;
+          cam.shakeT = 0.25; cam.shakeMag = 10;
+        } else {
+          killPlayer();
+          return;
+        }
+      }
+    }
+    player.onGround = onG;
+
+    // Rings update & collection
+    const pR = RADIUS*0.9;
+    for(const r of rings){
+      if(r.dead) continue;
+      r.age += dt;
+      if(r.free){
+        r.vy += G * dt * 0.6;
+        r.vx *= 0.995;
+        r.x += r.vx * dt;
+        r.y += r.vy * dt;
+        // collide with ground
+        for(const s of solids){
+          if(s.type==='ground' || s.type==='plat'){
+            const h = circleRectCollision(r.x, r.y, 6, s);
+            if(h.hit && h.ny < -0.3){
+              r.y += h.ny * h.pen;
+              r.vy = -Math.abs(r.vy)*0.45;
+              r.vx *= 0.9;
+            }
+          }
+        }
+        // despawn after some time
+        if(r.age > 8) r.dead = true;
+      }
+      // collect
+      const dx = r.x - player.x, dy = r.y - player.y;
+      if(dx*dx + dy*dy < (pR+8)*(pR+8)){
+        r.dead = true;
+        player.rings++;
+        spawnFX(r.x,r.y,10,180,.45,2,'rgba(168,255,230,0.9)');
+      }
+    }
+
+    // Goal
+    if(circleRectCollision(player.x, player.y, RADIUS, goal).hit){
+      state = GS.WIN;
+      overlayState.style.display='flex';
+      titleEl.textContent = 'Niveau terminé !';
+      subtitleEl.textContent = 'Temps: ' + player.time.toFixed(2) + 's — Anneaux: ' + player.rings;
+    }
+
+    // Camera follow
+    const targetX = player.x - canvas.width*0.4;
+    cam.x += (targetX - cam.x) * 0.12;
+    cam.y += ((player.y - 260) - cam.y) * 0.08;
+    cam.x = Math.max(0, cam.x);
+
+    // HUD
+    hudRings.textContent = player.rings;
+    hudSpeed.textContent = Math.round(Math.abs(player.vx));
+    hudTime.textContent = player.time.toFixed(1);
+  }
+
+  function killPlayer(){
+    state = GS.DEAD;
+    overlayState.style.display='flex';
+    titleEl.textContent = 'Ouch !';
+    subtitleEl.textContent = 'Repars depuis le dernier point sûr.';
+  }
+
+  // Render
+  function render(){
+    const w = canvas.width, h = canvas.height;
+    // Clear with branded gradient
+    const g = ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0,'#0b1210');
+    g.addColorStop(1,'#07100d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,w,h);
+
+    // Parallax grid / swirl
+    drawParallax();
+
+    ctx.save();
+    // Camera transform + shake
+    const sx = (cam.shakeT>0 ? (Math.random()-0.5)*cam.shakeMag : 0);
+    const sy = (cam.shakeT>0 ? (Math.random()-0.5)*cam.shakeMag : 0);
+    ctx.translate(Math.floor(-cam.x + sx + 12), Math.floor(-cam.y + sy));
+
+    // Draw goal portal
+    drawPortal(goal.x, goal.y, goal.w, goal.h);
+
+    // Draw solids
+    for(const s of solids){
+      drawSolid(s);
+    }
+
+    // Draw rings
+    for(const r of rings){
+      if(r.dead) continue;
+      drawRing(r.x, r.y);
+    }
+
+    // Player
+    drawPlayer();
+
+    // Particles
+    for(let i=fx.length-1;i>=0;i--){
+      const p = fx[i];
+      p.age += 1/60;
+      p.x += p.vx/60;
+      p.y += p.vy/60;
+      if(p.age >= p.life){ fx.splice(i,1); continue; }
+      const t = 1 - p.age/p.life;
+      ctx.globalAlpha = t;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size*t + 0.5, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.restore();
+
+    // State overlay visibility
+    if(state === GS.MENU){
+      overlayState.style.display = 'flex';
+    }
+  }
+
+  function drawParallax(){
+    const w = canvas.width, h = canvas.height;
+    // layer 1: subtle radial
+    const r = ctx.createRadialGradient(w*0.1, h*0.15, 50, w*0.1, h*0.15, Math.max(w,h));
+    r.addColorStop(0, '#0f1c18');
+    r.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = r;
+    ctx.fillRect(0,0,w,h);
+
+    // layer 2: grid
+    ctx.globalAlpha = 0.25;
+    ctx.strokeStyle = '#0f2b25';
+    ctx.lineWidth = 1;
+    const grid = 40;
+    ctx.beginPath();
+    for(let x= (-(cam.x*0.2)%grid); x<w; x+=grid){
+      ctx.moveTo(x,0); ctx.lineTo(x,h);
+    }
+    for(let y= (-(cam.y*0.2)%grid); y<h; y+=grid){
+      ctx.moveTo(0,y); ctx.lineTo(w,y);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // layer 3: floating orbs
+    const t = performance.now()*0.001;
+    for(let i=0;i<12;i++){
+      const px = (i*180 + t*30) % (w+200) - 100;
+      const py = 80 + Math.sin(t*0.6 + i)*40 + (i%3)*60;
+      ctx.globalAlpha = 0.08 + (i%3)*0.02;
+      ctx.fillStyle = i%2? '#17b091' : '#10a37f';
+      ctx.beginPath();
+      ctx.arc(px, py, 30 + (i%5)*8, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawSolid(s){
+    if(s.type==='ground'){
+      ctx.fillStyle = '#0f3028';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.fillStyle = '#165244';
+      for(let i=0;i<s.w;i+=22){
+        ctx.fillRect(s.x+i, s.y-6, 18, 6);
+      }
+      return;
+    }
+    if(s.type==='plat' || s.type==='tower'){
+      ctx.fillStyle = '#13473d';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.fillStyle = '#1a6d5d';
+      ctx.fillRect(s.x, s.y-4, s.w, 4);
+      return;
+    }
+    if(s.type==='spike'){
+      ctx.fillStyle = 'transparent';
+      // draw triangle
+      ctx.fillStyle = 'var(--danger)';
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y+s.h);
+      ctx.lineTo(s.x+s.w/2, s.y);
+      ctx.lineTo(s.x+s.w, s.y+s.h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#8b1d13';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      return;
+    }
+    if(s.type==='spring'){
+      // base
+      ctx.fillStyle = '#0d2e28';
+      ctx.fillRect(s.x, s.y+s.h-8, s.w, 8);
+      // coil
+      ctx.strokeStyle = 'var(--spring)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for(let i=0;i<4;i++){
+        const yy = s.y + i*5 + 4;
+        ctx.moveTo(s.x+4, yy); ctx.lineTo(s.x+s.w-4, yy);
+      }
+      ctx.stroke();
+      return;
+    }
+    if(s.type==='booster'){
+      ctx.fillStyle = 'rgba(26,200,166,0.15)';
+      ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.fillStyle = 'var(--booster)';
+      const cx = s.x + s.w/2, cy = s.y + s.h/2;
+      ctx.beginPath();
+      ctx.moveTo(cx-30, cy-8); ctx.lineTo(cx+10, cy-8); ctx.lineTo(cx+30, cy); ctx.lineTo(cx+10, cy+8); ctx.lineTo(cx-30, cy+8);
+      ctx.closePath(); ctx.fill();
+      return;
+    }
+  }
+
+  function drawRing(x,y){
+    ctx.save();
+    ctx.translate(x,y);
+    const t = performance.now()*0.002;
+    const k = (Math.sin(t*4 + x*0.02 + y*0.01)*0.5+0.5)*0.6 + 0.4;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#a8ffe6';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8 + k*2, 0, Math.PI*2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPortal(x,y,w,h){
+    // frame
+    ctx.fillStyle = '#0e2a25';
+    ctx.fillRect(x-8, y-8, w+16, h+16);
+    // inner glow
+    const g = ctx.createLinearGradient(x, y, x+w, y+h);
+    g.addColorStop(0, '#10a37f');
+    g.addColorStop(1, '#1ac8a6');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, w, h);
+    // swirl
+    ctx.save();
+    ctx.globalAlpha = 0.25;
+    ctx.translate(x+w/2, y+h/2);
+    ctx.rotate(performance.now()*0.001);
+    ctx.strokeStyle = '#e6fff7';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for(let a=0;a<Math.PI*4;a+=0.2){
+      const rr = 8 + a*4;
+      ctx.lineTo(Math.cos(a)*rr, Math.sin(a)*rr);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawPlayer(){
+    const px = player.x, py = player.y;
+    ctx.save();
+    // Trail
+    const v = clamp(Math.abs(player.vx)/MAX_SPEED, 0, 1);
+    if(v > 0.2){
+      ctx.globalAlpha = 0.25 * v;
+      ctx.fillStyle = '#10a37f';
+      ctx.beginPath();
+      ctx.ellipse(px - player.facing*22, py+6, 24+v*28, 12+v*18, 0, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Body (spiky ball style)
+    ctx.translate(px, py);
+    const spin = (performance.now()*0.02 * (player.vx>=0?1:-1)) % 360;
+    ctx.rotate(spin * Math.PI/180);
+    // outer
+    ctx.fillStyle = '#10a37f';
+    ctx.beginPath();
+    ctx.arc(0,0,RADIUS,0,Math.PI*2); ctx.fill();
+    // spikes
+    ctx.fillStyle = '#1ac8a6';
+    for(let i=0;i<8;i++){
+      const a = i/8 * Math.PI*2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a)*RADIUS, Math.sin(a)*RADIUS);
+      ctx.lineTo(Math.cos(a+0.25)* (RADIUS+8), Math.sin(a+0.25)*(RADIUS+8));
+      ctx.lineTo(Math.cos(a-0.25)* (RADIUS+8), Math.sin(a-0.25)*(RADIUS+8));
+      ctx.closePath(); ctx.fill();
+    }
+    // inner core
+    ctx.fillStyle = '#0b1714';
+    ctx.beginPath(); ctx.arc(0,0,RADIUS*0.6,0,Math.PI*2); ctx.fill();
+
+    // eye / direction cue (when moving slow)
+    ctx.rotate(-spin * Math.PI/180);
+    if(Math.abs(player.vx) < 120){
+      ctx.fillStyle = '#e6fff7';
+      ctx.beginPath();
+      ctx.ellipse(6*player.facing, -6, 6, 3, 0, 0, Math.PI*2); ctx.fill();
+    }
+
+    // invincibility blink
+    if(player.invT > 0){
+      ctx.globalAlpha = (Math.sin(performance.now()*0.02)*0.5+0.5)*0.7 + 0.3;
+    }
+    ctx.restore();
+  }
+
+  // Buttons
+  playBtn.addEventListener('click', ()=>{
+    if(state === GS.PAUSE){ state = GS.PLAY; overlayState.style.display='none'; return; }
+    resetLevel();
+  });
+  howBtn.addEventListener('click', ()=>{
+    alert('Contrôles :\\n\\n← / → (ou A / D) : se déplacer\\nEspace/Z/W : sauter\\nX / Shift : dash\\nP : pause\\nR : recommencer\\n\\nBut : atteindre le portail tout à droite en ramassant des anneaux et en évitant les pics. Les ressorts propulsent vers le haut et les boosters donnent un gros coup de vitesse.');
+  });
+
+  // Start in menu
+  state = GS.MENU;
+  overlayState.style.display = 'flex';
+})();
+</script>
+</body>
+</html>
